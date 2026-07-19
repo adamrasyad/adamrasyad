@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Console Platformer Portfolio</title>
+    <!-- Brython Core and Standard Library -->
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/brython@3.13.2/brython.min.js"></script>
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/brython@3.13.2/brython_stdlib.js"></script>
+    
+    <style>
+        body { 
+            font-family: sans-serif; 
+            background: #1e1e1e; 
+            color: #fff; 
+            padding: 20px; 
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .game-container { 
+            background: #000; 
+            border: 3px solid #333; 
+            padding: 15px; 
+            border-radius: 5px; 
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+        .terminal { 
+            font-family: monospace; 
+            white-space: pre; 
+            background: #000; 
+            color: #00ff00; 
+            padding: 10px; 
+            line-height: 1.2;
+            font-size: 14px;
+        }
+        .controls-hint {
+            margin-top: 10px;
+            color: #888;
+            font-size: 12px;
+        }
+    </style>
+</head>
+
+<body onload="brython()">
+
+    <h1>🕹️ Terminal Platformer Game</h1>
+    <p>Click inside the terminal container and use WASD / Arrow Keys to move.</p>
+
+    <div class="game-container">
+        <!-- This div acts as our CMD terminal screen -->
+        <div id="terminal-screen" class="terminal">Loading game environment...</div>
+    </div>
+    
+    <div class="controls-hint">Controls: A/D or Left/Right to Walk | W or Space to Jump</div>
+
+    <!-- BRAIN OF THE GAME: BRYTHON SCRIPT -->
+    <script type="text/python">
+    from browser import document, window, timer
+    import time
+
+    # Game Map data structured as standard Python nested list instead of NumPy array
+    raw_map = """
+############################################################
+#                               ###      ###               #
+#         ##                    ##        ##         #     #
+#               ###             #          #         #    🏁#
+#    ##                  ##           ###            #    ##
+#                        #            #              #     #
+#         ##             #       ###         #####   ##    #
+#                        #       🖥 #         #            ##
+#                ##         #### ###     #####             #
+#O                                                  ###  ###
+#      ###    ##                                           #
+####                                                       #
+#                                                          #
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^#
+""".replace(" ", "▒").split("\n")[1:-1]
+
+    game_map = [list(row) for row in raw_map]
+    map_height = len(game_map)
+    map_width = len(game_map[0])
+
+    finish_screen = """
+########################################################### 
+
+          ##                                         #
+                ###                                  #   🏁
+                         ##           ###            #    #
+                         #  🎊            🎊        #      
+               🎊       #        ### 🎊     #####   ##
+        🎉        [YOU FINISHED THE GAME!]  #
+                            #### ###     #####              
+              🎉                      🎉          ###  ## 
+ O     ###    ##
+#### 
+ 
+###########################################################
+"""
+
+    # Manually parsing coordinates to avoid NumPy dependencies
+    tile_coords = []
+    spike_coords = []
+    finish_coords = []
+    spawn_coords = []
+
+    for r_idx, row in enumerate(game_map):
+        for c_idx, char in enumerate(row):
+            if char == "#": tile_coords.append((r_idx, c_idx))
+            elif char == "^": spike_coords.append((r_idx, c_idx))
+            elif char == "🏁": finish_coords.append((r_idx, c_idx))
+            elif char == "O": spawn_coords.append((r_idx, c_idx))
+
+    class Player:
+        def __init__(self):
+            self.y = spawn_coords[0][0]
+            self.x = spawn_coords[0][1]
+            self.symbol = "☻"
+            self.vx = 0
+            self.vy = 0
+            self.ax = 0
+            self.ay = 0
+            self.on_ground = False
+
+    player = Player()
+    start_time = time.time()
+    game_running = True
+
+    # Tracks keys currently pressed in browser DOM
+    pressed_keys = set()
+
+    def clamp(value, min_value, max_value):
+        return max(min_value, min(value, max_value))
+
+    def physics(dt):
+        global game_running
+        if not game_running: return
+        
+        GRAVITY = 0.098
+        player.vx += player.ax * dt
+        player.vy += (player.ay + GRAVITY) * dt
+
+        # X Movement
+        dx = clamp(player.vx * dt, -1, 1)
+        new_x = player.x + dx
+        if (int(player.y), int(new_x)) not in tile_coords:
+            player.x = new_x
+        else:
+            player.vx = 0
+
+        # Y Movement
+        dy = clamp(player.vy * dt, -5, 1)
+        new_y = player.y + dy
+        if (int(new_y), int(player.x)) not in tile_coords:
+            player.y = new_y
+            player.on_ground = False
+        else:
+            if player.vy > 0:
+                player.on_ground = True
+            player.vy = 0
+        
+        # Hazard Check
+        if (int(player.y), int(player.x)) in spike_coords:
+            player.y, player.x = spawn_coords[0]
+
+        # Win Check
+        if (int(player.y), int(player.x)) in finish_coords:
+            game_running = False
+            elapsed_time = time.time() - start_time
+            score_text = f"\nYou reached the finish line in {int(elapsed_time/(60*60))}:{int(elapsed_time/60)}:{(elapsed_time%60):.2f} seconds!"
+            document["terminal-screen"].text = finish_screen + score_text
+            return
+
+    def control():
+        # Handle left movement
+        if "arrowleft" in pressed_keys or "a" in pressed_keys:
+            player.ax = -0.5
+        # Handle right movement
+        elif "arrowright" in pressed_keys or "d" in pressed_keys:
+            player.ax = 0.5
+        else:
+            player.ax = 0
+            player.vx *= 0.8  # friction
+
+        # Handle jumping
+        if ("arrowup" in pressed_keys or "w" in pressed_keys or " " in pressed_keys) and player.on_ground:
+            player.vy = -0.8
+            player.on_ground = False
+
+    def render():
+        if not game_running: return
+        output_buffer = []
+        for i, row in enumerate(game_map):
+            line = []
+            for j, char in enumerate(row):
+                if (j, i) == (int(player.x), int(player.y)):
+                    line.append(player.symbol)
+                else:
+                    line.append(char)
+            output_buffer.append("".join(line))
+        
+        # Debug line matching your native output string layout
+        status = "@@@" if player.on_ground else "~~~~~~~~"
+        debug_str = f"\nX: {player.x:.2f} Y: {player.y:.2f} VX: {player.vx:.2f} VY: {player.vy:.2f} {status}"
+        
+        # Direct DOM mutation acts as clear screen + write
+        document["terminal-screen"].text = "\n".join(output_buffer) + debug_str
+
+    # --- Browser DOM Event Hooks for Keyboard Inputs ---
+    def on_keydown(ev):
+        key = ev.key.lower()
+        pressed_keys.add(key)
+        # Prevents spaces/arrows from scrolling your browser window while playing
+        if key in ["arrowup", "arrowdown", "arrowleft", "arrowright", " "]:
+            ev.preventDefault()
+
+    def on_keyup(ev):
+        key = ev.key.lower()
+        if key in pressed_keys:
+            pressed_keys.remove(key)
+
+    window.bind("keydown", on_keydown)
+    window.bind("keyup", on_keyup)
+
+    # --- Core Game Tick (Runs instead of the native infinite while loop) ---
+    def game_loop():
+        if game_running:
+            control()
+            render()
+            physics(dt=0.2)
+
+    # Set up a browser timer pulsing at roughly ~60fps interval (16 milliseconds)
+    timer.set_interval(game_loop, 16)
+    </script>
+
+</body>
+</html>
